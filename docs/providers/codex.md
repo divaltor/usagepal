@@ -73,6 +73,11 @@ Returns rate limit windows and optional credits.
 
 Both rate_limit windows are enforced simultaneously — hitting either limit throttles the user.
 
+The API may also return `additional_rate_limits` buckets with their own 5h and weekly
+windows. UsagePal shows the `GPT-*-Codex-Spark` bucket as **Spark** / **Spark Weekly**,
+and the backend `gpt-reserve` bucket as **Luna Reserve** / **Luna Reserve Weekly**
+(a separate fallback allowance once regular quota is exhausted).
+
 UsagePal floors the remaining credit balance to a whole number and displays its fixed USD
 equivalent at `$0.04` per credit. For example, `820.6969075` renders as
 `$32.80 · 820 credits`. The credit balance is unbounded; the API does not provide a maximum.
@@ -134,6 +139,8 @@ UsagePal Codex plugin auth lookup order:
 4. macOS keychain service `Codex Auth` (fallback)
 
 If file-based OAuth credentials are missing, invalid, or fail with an auth/session error during refresh or usage lookup, UsagePal tries the macOS keychain fallback. Non-auth usage failures, such as server errors or invalid responses, are shown directly.
+
+Registered (multi-account) Codex accounts skip the keychain fallback: the keychain entry belongs to the local CLI login, so falling back would render another account's usage. A stale registered account shows its own auth error instead.
 
 Keychain fallback is available on macOS only.
 

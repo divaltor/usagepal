@@ -1,6 +1,6 @@
 [package]
 name = "usagepal"
-version = "0.7.68"
+version = "0.7.75"
 description = "UsagePal is an open source AI subscription limit tracker (a fork of OpenUsage)"
 authors = ["Nicolas Demanez"]
 edition = "2024"
@@ -34,7 +34,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-png"] }
+tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip`: serde_json's DEFAULT float parser is not correctly rounded
@@ -44,7 +44,6 @@ serde = { version = "1", features = ["derive"] }
 # a bogus diff against a loader whose output is in fact bit-identical to
 # ccusage@20.0.2's. Costs are f64 all the way to the UI, so we want exact parsing.
 serde_json = { version = "1", features = ["float_roundtrip"] }
-tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2.1" }
 time = { version = "0.3.47", features = ["formatting"] }
 dirs = "6"
 log = "0.4"
@@ -68,8 +67,14 @@ specta = { version = "=2.0.0-rc.25", features = ["derive"] }
 tauri-specta = { version = "=2.0.0-rc.25", features = ["derive", "typescript"] }
 specta-typescript = "0.0.12"
 ccusage-vendor = { path = "vendor/ccusage" }
+netstat2 = "0.11.2"
+sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# The panel is an NSPanel on macOS only; src/panel/other.rs covers the rest.
+# Keeping these here is what lets the crate compile for Linux and Windows.
+tauri = { version = "2", features = ["macos-private-api"] }
+tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2.1" }
 mac-notification-sys = "0.6.15"
 objc2 = "0.6"
 objc2-foundation = "0.3"

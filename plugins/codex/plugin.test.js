@@ -248,6 +248,42 @@ describe("codex plugin", () => {
     expect(credits).not.toHaveProperty("limit")
   })
 
+  it("shows a 'no local data' spend state when not signed into the local CLI", async () => {
+    const ctx = makeCtx()
+    ctx.host.env.get.mockImplementation((name) =>
+      name === "USAGEPAL_LOCAL_LOGS_UNAVAILABLE" ? "1" : null
+    )
+    ctx.host.fs.writeText("~/.codex/auth.json", JSON.stringify({
+      tokens: { access_token: "token" },
+      last_refresh: new Date().toISOString(),
+    }))
+    ctx.host.http.request.mockReturnValue({
+      status: 200,
+      headers: {},
+      bodyText: JSON.stringify({
+        plan_type: "pro",
+        rate_limit: {
+          primary_window: { reset_after_seconds: 60, used_percent: 10 },
+          secondary_window: { reset_after_seconds: 120, used_percent: 20 },
+        },
+      }),
+    })
+
+    const plugin = await loadPlugin()
+    const result = plugin.probe(ctx)
+
+    // ccusage is never queried for an account with no local logs.
+    expect(ctx.host.ccusage.query).not.toHaveBeenCalled()
+
+    const today = result.lines.find((l) => l.label === "Today")
+    const yesterday = result.lines.find((l) => l.label === "Yesterday")
+    const month = result.lines.find((l) => l.label === "Last 30 Days")
+    expect(today).toMatchObject({ value: "—" })
+    expect(yesterday).toMatchObject({ value: "—" })
+    expect(month).toMatchObject({ value: "—" })
+    expect(today.subtitle).toBeTruthy()
+  })
+
   it("maps prolite plan to Pro 5x", async () => {
     const ctx = makeCtx()
     ctx.host.fs.writeText("~/.codex/auth.json", JSON.stringify({
@@ -1246,6 +1282,54 @@ describe("codex plugin", () => {
     expect(result.lines.find((line) => line.label === "Session")).toBeTruthy()
   })
 
+  it("managed account never falls back to keychain when refresh fails", async () => {
+    const ctx = makeCtx()
+    ctx.host.env.get.mockImplementation((name) => {
+      if (name === "CODEX_HOME") return "/tmp/managed-codex"
+      if (name === "USAGEPAL_MANAGED_ACCOUNT") return "1"
+      return null
+    })
+    ctx.host.fs.writeText("/tmp/managed-codex/auth.json", JSON.stringify({
+      tokens: { access_token: "old-managed-token", refresh_token: "old-managed-refresh" },
+      last_refresh: "2000-01-01T00:00:00.000Z",
+    }))
+    ctx.host.keychain.readGenericPassword.mockReturnValue(JSON.stringify({
+      tokens: { access_token: "keychain-token" },
+      last_refresh: new Date().toISOString(),
+    }))
+    ctx.host.http.request.mockImplementation((opts) => {
+      if (String(opts.url).includes("oauth/token")) {
+        return {
+          status: 400,
+          headers: {},
+          bodyText: JSON.stringify({ error: { code: "refresh_token_reused" } }),
+        }
+      }
+      return { status: 401, headers: {}, bodyText: "" }
+    })
+
+    const plugin = await loadPlugin()
+    expect(() => plugin.probe(ctx)).toThrow("Token conflict")
+    expect(ctx.host.keychain.readGenericPassword).not.toHaveBeenCalled()
+  })
+
+  it("managed account throws instead of keychain fallback when auth file is missing", async () => {
+    const ctx = makeCtx()
+    ctx.host.env.get.mockImplementation((name) => {
+      if (name === "CODEX_HOME") return "/tmp/managed-codex"
+      if (name === "USAGEPAL_MANAGED_ACCOUNT") return "1"
+      return null
+    })
+    ctx.host.keychain.readGenericPassword.mockReturnValue(JSON.stringify({
+      tokens: { access_token: "keychain-token" },
+      last_refresh: new Date().toISOString(),
+    }))
+
+    const plugin = await loadPlugin()
+    expect(() => plugin.probe(ctx)).toThrow("Not logged in")
+    expect(ctx.host.keychain.readGenericPassword).not.toHaveBeenCalled()
+  })
+
   it("falls back to keychain when file usage auth still fails after refresh", async () => {
     const ctx = makeCtx()
     ctx.host.fs.writeText("~/.codex/auth.json", JSON.stringify({
@@ -1819,6 +1903,59 @@ describe("codex plugin", () => {
     expect(sparkWeekly.limit).toBe(100)
     expect(sparkWeekly.periodDurationMs).toBe(604800000)
     expect(sparkWeekly.resetsAt).toBe(new Date((nowSec + 86400) * 1000).toISOString())
+
+    nowSpy.mockRestore()
+  })
+
+  it("renames gpt-reserve bucket to Luna Reserve", async () => {
+    const ctx = makeCtx()
+    ctx.host.fs.writeText("~/.codex/auth.json", JSON.stringify({
+      tokens: { access_token: "token" },
+      last_refresh: new Date().toISOString(),
+    }))
+    const now = 1_700_000_000_000
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now)
+    const nowSec = Math.floor(now / 1000)
+
+    ctx.host.http.request.mockReturnValue({
+      status: 200,
+      headers: {},
+      bodyText: JSON.stringify({
+        rate_limit: {
+          primary_window: { used_percent: 5, reset_after_seconds: 60 },
+        },
+        additional_rate_limits: [
+          {
+            limit_name: "gpt-reserve",
+            rate_limit: {
+              primary_window: {
+                used_percent: 0,
+                limit_window_seconds: 604800,
+                reset_after_seconds: 86400,
+                reset_at: nowSec + 86400,
+              },
+              secondary_window: {
+                used_percent: 10,
+                limit_window_seconds: 604800,
+                reset_after_seconds: 86400,
+                reset_at: nowSec + 86400,
+              },
+            },
+          },
+        ],
+      }),
+    })
+
+    const plugin = await loadPlugin()
+    const result = plugin.probe(ctx)
+
+    expect(result.lines.find((l) => l.label === "gpt-reserve")).toBeUndefined()
+    const reserve = result.lines.find((l) => l.label === "Luna Reserve")
+    expect(reserve).toBeTruthy()
+    expect(reserve.used).toBe(0)
+    const reserveWeekly = result.lines.find((l) => l.label === "Luna Reserve Weekly")
+    expect(reserveWeekly).toBeTruthy()
+    expect(reserveWeekly.used).toBe(10)
 
     nowSpy.mockRestore()
   })

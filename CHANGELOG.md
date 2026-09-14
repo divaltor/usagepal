@@ -1,5 +1,335 @@
 # Changelog
 
+## v0.7.75
+
+Stable release rolling up the 0.7.75 betas: Grok gains tougher spend estimates and wider subscription-tier support, Codex fixes a cross-account usage mix-up and renames the reserve bucket to Luna Reserve, plus routine dependency updates. The Agents tab is parked on the experiment/agents-ui branch and is not in this release.
+
+### New Features
+- Feat/grok usage costs ([#67](https://github.com/Halloweedev/usagepal/pull/67)) by @rmems
+
+### Bug Fixes
+- fix(codex): stop registered accounts falling back to shared keychain credentials by @Halloweedev
+- fix(codex): rename gpt-reserve bucket to Luna Reserve by @Halloweedev
+- fix(tests): serialize HOME-mutating accounts tests by @Halloweedev
+
+### Chores
+- chore(deps): bump jiff from 0.2.32 to 0.2.35 in /src-tauri by @app/dependabot
+- chore(deps): bump compact_str from 0.9.1 to 0.10.0 in /src-tauri by @app/dependabot
+- chore(deps): bump sysinfo from 0.38.4 to 0.39.6 in /src-tauri by @app/dependabot
+- chore(deps): bump rquickjs from 0.12.1 to 0.12.2 in /src-tauri by @app/dependabot
+- chore(deps): bump log from 0.4.32 to 0.4.34 in /src-tauri by @app/dependabot
+
+---
+
+**Full Changelog**: [v0.7.74...v0.7.75](https://github.com/Halloweedev/usagepal/compare/v0.7.74...v0.7.75)
+
+## v0.7.75-beta.3
+
+### New Features
+- Feat/grok usage costs ([#67](https://github.com/Halloweedev/usagepal/pull/67)) by @rmems
+
+### Bug Fixes
+- fix(codex): stop registered accounts falling back to shared keychain credentials by @Halloweedev
+
+### Chores
+- chore(deps): bump jiff from 0.2.32 to 0.2.35 in /src-tauri ([#59](https://github.com/Halloweedev/usagepal/pull/59)) by @app/dependabot
+- chore(deps): bump compact_str from 0.9.1 to 0.10.0 in /src-tauri ([#60](https://github.com/Halloweedev/usagepal/pull/60)) by @app/dependabot
+- chore(deps): bump sysinfo from 0.38.4 to 0.39.6 in /src-tauri ([#61](https://github.com/Halloweedev/usagepal/pull/61)) by @app/dependabot
+- chore(deps): bump rquickjs from 0.12.1 to 0.12.2 in /src-tauri ([#62](https://github.com/Halloweedev/usagepal/pull/62)) by @app/dependabot
+- chore(deps): bump log from 0.4.32 to 0.4.34 in /src-tauri ([#63](https://github.com/Halloweedev/usagepal/pull/63)) by @app/dependabot
+
+---
+
+### Changelog
+
+**Full Changelog**: [v0.7.75-beta.2...v0.7.75-beta.3](https://github.com/Halloweedev/usagepal/compare/v0.7.75-beta.2...v0.7.75-beta.3)
+
+- [f889a4e](https://github.com/Halloweedev/usagepal/commit/f889a4e32f6d4bb060575045103b0e44b2ff8967) fix(codex): stop registered accounts falling back to shared keychain credentials by @Halloweedev
+- [c4d954a](https://github.com/Halloweedev/usagepal/commit/c4d954a2789d6428816b895a380073753cb11243) chore(deps): bump log from 0.4.32 to 0.4.34 in /src-tauri (#63) by @app/dependabot
+- [0b7cde1](https://github.com/Halloweedev/usagepal/commit/0b7cde105aa43b0dcf782f92081de0abeea390d4) chore(deps): bump rquickjs from 0.12.1 to 0.12.2 in /src-tauri (#62) by @app/dependabot
+- [57062a1](https://github.com/Halloweedev/usagepal/commit/57062a13af67ba3a6a92bea3f1f7158e34e1865d) chore(deps): bump sysinfo from 0.38.4 to 0.39.6 in /src-tauri (#61) by @app/dependabot
+- [c66e802](https://github.com/Halloweedev/usagepal/commit/c66e8027a5db5c07f0e515250c6dae439c8f15d4) chore(deps): bump compact_str from 0.9.1 to 0.10.0 in /src-tauri (#60) by @app/dependabot
+- [1515c54](https://github.com/Halloweedev/usagepal/commit/1515c54d87d30e45e271b66b0ad998553ae2cde5) chore(deps): bump jiff from 0.2.32 to 0.2.35 in /src-tauri (#59) by @app/dependabot
+- [cb4b3ba](https://github.com/Halloweedev/usagepal/commit/cb4b3ba93eea48e3bf4f7fc3ef9b3fe0deda070a) Feat/grok usage costs (#67) by @rmems
+
+## v0.7.75-beta.2
+
+### New Features
+- List Claude subagents under their sessions by @Halloweedev
+- Faster Agents tab via trimmed process refresh, cache, parallel scans across Claude, Codex, Cursor, OpenCode by @Halloweedev
+- Resolve Active from process-tree work and output freshness across Claude, Codex, Cursor, OpenCode by @Halloweedev
+- Show main sessions and subagents as separate nested rows by @Halloweedev
+- Open a session's working folder by clicking its row by @Halloweedev
+
+### Bug Fixes
+- Rename Codex gpt-reserve bucket to Luna Reserve by @Halloweedev
+
+### Refactor
+- Split Claude scanner into its own module by @Halloweedev
+
+### Chores
+- Preload Agents list at startup and extend session cache to 60 seconds by @Halloweedev
+
+---
+
+### Changelog
+
+**Full Changelog**: [v0.7.75-beta.1...v0.7.75-beta.2](https://github.com/Halloweedev/usagepal/compare/v0.7.75-beta.1...v0.7.75-beta.2)
+
+- [2cfe727](https://github.com/Halloweedev/usagepal/commit/2cfe72781793b0f4cc6213742c40e39ecd198627) feat(agents): resolve Active from process-tree work and output freshness by @Halloweedev
+- [1094f19](https://github.com/Halloweedev/usagepal/commit/1094f191bcb6a6f71714faac83aab882c5ec83fb) feat(agents): faster tab via trimmed process refresh, cache, parallel scans by @Halloweedev
+- [05ce5db](https://github.com/Halloweedev/usagepal/commit/05ce5dbcdcdd5bba79686275619621be29ff8f78) feat(agents): list Claude subagents under their sessions by @Halloweedev
+- [468e0be](https://github.com/Halloweedev/usagepal/commit/468e0be0ffd372882097aa0261bff45874512cdd) refactor(agents): split Claude scanner into its own module by @Halloweedev
+- [23250ea](https://github.com/Halloweedev/usagepal/commit/23250ead25d60b0506c1326fef1f2526c42696b6) fix(codex): rename gpt-reserve bucket to Luna Reserve by @Halloweedev
+- [c0f03dd](https://github.com/Halloweedev/usagepal/commit/c0f03dde1bc2005f881d6ad4229130ec21798991) feat(agents): clearer main/subagent rows, open folder, faster load by @Halloweedev
+
+## v0.7.75-beta.1
+
+### New Features
+- feat(agents): live local session list across Claude, Codex, Cursor, OpenCode by @Halloweedev
+
+### Bug Fixes
+- fix(tests): serialize HOME-mutating accounts tests by @Halloweedev
+
+---
+
+### Changelog
+
+**Full Changelog**: [v0.7.74...v0.7.75-beta.1](https://github.com/Halloweedev/usagepal/compare/v0.7.74...v0.7.75-beta.1)
+
+- [cc7e04e](https://github.com/Halloweedev/usagepal/commit/cc7e04e) feat(agents): live local session list across Claude, Codex, Cursor, OpenCode by @Halloweedev
+- [858aae0](https://github.com/Halloweedev/usagepal/commit/858aae0) fix(tests): serialize HOME-mutating accounts tests by @Halloweedev
+
+## v0.7.74
+
+Stable release rolling up the 0.7.74 beta: Antigravity gains Linux support and per-model metrics, large Codex and Claude histories can no longer exhaust memory, and the updater feed stays complete on both Mac chip types.
+
+### New Features
+- feat(antigravity): add Linux support and per-model metrics ([#56](https://github.com/Halloweedev/usagepal/pull/56)) by @rmems
+
+### Bug Fixes
+- fix(ccusage): bound Codex/Claude scans to prevent OOM on large histories ([#58](https://github.com/Halloweedev/usagepal/pull/58)) by @Halloweedev
+- fix(ci): heal updater race that dropped aarch64 from beta feed by @Halloweedev
+
+### Refactor
+- refactor: simplify OOM fix – dedupe streaming and filter helpers ([#58](https://github.com/Halloweedev/usagepal/pull/58)) by @Halloweedev
+
+### Chores
+- build(tauri): scope macOS-only dependencies to macOS targets ([#56](https://github.com/Halloweedev/usagepal/pull/56)) by @rmems
+
+---
+
+**Full Changelog**: [v0.7.73...v0.7.74](https://github.com/Halloweedev/usagepal/compare/v0.7.73...v0.7.74)
+
+- [b6170ec](https://github.com/Halloweedev/usagepal/commit/b6170ec60162b30de1680830c7f3a54a744c4fe1) feat(antigravity): add Linux support and per-model metrics by @rmems
+- [80d0bf3](https://github.com/Halloweedev/usagepal/commit/80d0bf3eea080969724e2aea58995af9d0f5445d) build(tauri): scope macOS-only dependencies to macOS targets by @rmems
+- [a0d0560](https://github.com/Halloweedev/usagepal/commit/a0d0560c1233d33c5b714bcb815cfdbe53307d9c) fix(ccusage): bound Codex/Claude scans to prevent OOM on large histories by @Halloweedev
+- [c31fa66](https://github.com/Halloweedev/usagepal/commit/c31fa663301cee024cf4e0f90289f065c6264544) refactor: simplify OOM fix – dedupe streaming and filter helpers by @Halloweedev
+- [e3535a3](https://github.com/Halloweedev/usagepal/commit/e3535a39dd4132a7e66c69d3fafebf0e86ad61a5) fix(ci): heal updater race that dropped aarch64 from beta feed by @Halloweedev
+
+## v0.7.74-beta.1
+
+### New Features
+- feat(antigravity): add Linux support and per-model metrics ([#56](https://github.com/Halloweedev/usagepal/pull/56)) by @rmems
+
+### Bug Fixes
+- fix(ccusage): bound Codex/Claude scans to prevent OOM on large histories ([#58](https://github.com/Halloweedev/usagepal/pull/58)) by @Halloweedev
+
+### Refactor
+- refactor: simplify OOM fix – dedupe streaming and filter helpers ([#58](https://github.com/Halloweedev/usagepal/pull/58)) by @Halloweedev
+
+### Chores
+- build(tauri): scope macOS-only dependencies to macOS targets ([#56](https://github.com/Halloweedev/usagepal/pull/56)) by @rmems
+
+---
+
+**Full Changelog**: [v0.7.73...v0.7.74-beta.1](https://github.com/Halloweedev/usagepal/compare/v0.7.73...v0.7.74-beta.1)
+
+- [b6170ec](https://github.com/Halloweedev/usagepal/commit/b6170ec60162b30de1680830c7f3a54a744c4fe1) feat(antigravity): add Linux support and per-model metrics by @rmems
+- [80d0bf3](https://github.com/Halloweedev/usagepal/commit/80d0bf3eea080969724e2aea58995af9d0f5445d) build(tauri): scope macOS-only dependencies to macOS targets by @rmems
+- [a0d0560](https://github.com/Halloweedev/usagepal/commit/a0d0560c1233d33c5b714bcb815cfdbe53307d9c) fix(ccusage): bound Codex/Claude scans to prevent OOM on large histories by @Halloweedev
+- [c31fa66](https://github.com/Halloweedev/usagepal/commit/c31fa663301cee024cf4e0f90289f065c6264544) refactor: simplify OOM fix – dedupe streaming and filter helpers by @Halloweedev
+
+## v0.7.73
+
+### Bug Fixes
+- OpenRouter's API key dialog now rejects anything that doesn't look like an OpenRouter key
+  (they all start with `sk-or-`), so a stray clipboard paste can't save as a key and only
+  surface later as "API key invalid" on the card by @Halloweedev
+
+### Chores
+- Bump phf from 0.13.1 to 0.14.0 ([#22](https://github.com/Halloweedev/usagepal/pull/22)) by @dependabot[bot]
+- Bump memchr from 2.8.0 to 2.8.3 ([#23](https://github.com/Halloweedev/usagepal/pull/23)) by @dependabot[bot]
+- Bump tauri-plugin-store from 2.4.3 to 2.4.4 ([#24](https://github.com/Halloweedev/usagepal/pull/24)) by @dependabot[bot]
+- Bump smallvec from 1.15.1 to 1.15.2 ([#25](https://github.com/Halloweedev/usagepal/pull/25)) by @dependabot[bot]
+- Bump tauri-plugin-log from 2.8.0 to 2.9.0 ([#26](https://github.com/Halloweedev/usagepal/pull/26)) by @dependabot[bot]
+- Bump @testing-library/jest-dom from 6.10.0 to 7.0.1 ([#47](https://github.com/Halloweedev/usagepal/pull/47)) by @dependabot[bot]
+
+---
+
+**Full Changelog**: [v0.7.72...v0.7.73](https://github.com/Halloweedev/usagepal/compare/v0.7.72...v0.7.73)
+
+## v0.7.72
+
+### Bug Fixes
+- Renaming the implicit "Default" account now updates the home cards immediately — previously only the Settings dialog picked up the new name by @Halloweedev
+
+---
+
+**Full Changelog**: [v0.7.71...v0.7.72](https://github.com/Halloweedev/usagepal/compare/v0.7.71...v0.7.72)
+
+## v0.7.71
+
+One quality-of-life addition: give your provider's implicit "Default" account a real name.
+
+### New Features
+- Rename the implicit "Default" account from Settings → Manage accounts — when your original local login shows up as "Default" next to your added accounts, you can now name it something meaningful; clearing the field brings back "Default" by @Halloweedev
+
+---
+
+**Full Changelog**: [v0.7.70...v0.7.71](https://github.com/Halloweedev/usagepal/compare/v0.7.70...v0.7.71)
+
+## v0.7.70
+
+Multi-account usage now keeps itself up to date and shares complete numbers,
+GitHub Copilot reads as credits instead of percentages, and Devin gets a much
+richer card plus its first steps toward Linux support.
+
+### New Features
+- GitHub Copilot now shows AI Credits as a count (used against your plan's pool) instead of a percentage, and "Additional Usage" appears whenever overage was consumed — even if overage billing was switched off afterwards ([#51](https://github.com/Halloweedev/usagepal/pull/51)) by @divaltor
+- Devin's card is much richer: ACU used, weekly and daily quotas with reset times, prompt/flow/on-demand credits, extra-usage balance, and an Ahead / On track / Behind pace indicator ([#48](https://github.com/Halloweedev/usagepal/pull/48)) by @rmems
+- Devin credentials can now be discovered on Linux (CLI file, Devin and Devin - Next app databases, or a DEVIN_API_KEY environment variable), and the menu-bar panel layer gained non-macOS fallbacks — the first groundwork for Linux builds ([#48](https://github.com/Halloweedev/usagepal/pull/48)) by @rmems
+
+### Bug Fixes
+- Providers with multiple added accounts auto-refresh again — scheduled 5/10/15-minute updates now reach the cards, the tray, and the local HTTP API, instead of only appearing after relaunching the app ([#49](https://github.com/Halloweedev/usagepal/pull/49)) by @divaltor
+- Adding your first managed account no longer hides the login you already had — it stays available as the "Default" account on the card, in the tray, and in refreshes ([#50](https://github.com/Halloweedev/usagepal/pull/50)) by @divaltor
+- Sharing now includes every account's spend — the All-providers graph merges all accounts of a provider (Codex no longer vanishes when its first account is idle), and per-provider cards reflect the account you're actually viewing by @Halloweedev
+- GitHub Copilot seats that only report a percentage keep their Credits meter instead of losing it by @Halloweedev
+
+---
+
+**Full Changelog**: [v0.7.69...v0.7.70](https://github.com/Halloweedev/usagepal/compare/v0.7.69...v0.7.70)
+
+## v0.7.69
+
+Stable release rolling up the 0.7.69 betas: multi-account support for Claude, Codex, Cursor, and OpenCode Go — register several accounts per provider, swipe between their usage cards, and see each account's real local spend when it's the one you're signed into.
+
+### New Features
+- Multi-account support for Claude, Codex, and Cursor — register several accounts per provider and track each one's usage. Providers now render as swipeable cards (one dot per account) on the overview and detail views; the account you swipe to is remembered per provider and is the one shown in the menubar tray ([#37](https://github.com/Halloweedev/usagepal/pull/37), [#39](https://github.com/Halloweedev/usagepal/pull/39), [#41](https://github.com/Halloweedev/usagepal/pull/41)) by @Halloweedev
+- Add another account for a provider straight from its card — a "+" next to the plan badge opens the add flow, instead of digging through Settings by @Halloweedev
+- OpenCode Go now supports multiple accounts — add them by API key from the card's "+" or Settings, and each account reports its own Go usage instead of sharing one key by @Halloweedev
+- OpenCode Go now shows local spend from OpenCode's database for the account signed in to the CLI — Today / Yesterday / 30-day lines, a daily usage trend, and per-model shares, priced from the values OpenCode stored with each message by @Halloweedev
+
+### Bug Fixes
+- A registered account now shows its **real local spend** (Today / Yesterday / 30-day) when it's the one you're signed into in the CLI — Codex no longer reads an empty managed profile ($0), and Claude no longer shows the default login's spend for every account. Accounts you aren't signed into locally now show a clear "no local data" state instead of a misleading $0, since local usage logs can't be split per account by @Halloweedev
+- A provider with multiple accounts (e.g. Codex) no longer shows 0 for all usage on launch — restored accounts are no longer mistaken for freshly added ones and needlessly re-probed, which was blanking their usage until a manual refresh by @Halloweedev
+- A newly added account now loads its usage immediately, instead of showing an empty card until the next manual refresh by @Halloweedev
+- Switching between accounts of the same provider no longer fires repeated "Back to 0% used" notifications — each account tracks its own alert state by @Halloweedev
+- Adding a Codex account now works from a normal Finder/Dock launch — UsagePal resolves your login-shell PATH so the `codex` CLI is found, and finalizes the sign-in automatically instead of relying on a confirm button that disappeared when the browser took focus ([#41](https://github.com/Halloweedev/usagepal/pull/41)) by @Halloweedev
+- The app now reliably relaunches after installing an update — forcing a fresh launch avoids a race with LaunchServices that occasionally left the app closed after it quit by @Halloweedev
+- OpenRouter now reports the correct usage window, Z.ai surfaces its CREDIT_LIMIT, and GitHub Copilot counts organization-seat credits ([#36](https://github.com/Halloweedev/usagepal/pull/36)) by @Halloweedev
+- Codex fast-tier spend is priced per turn instead of read from config.toml, so the model breakdown matches actual usage ([#38](https://github.com/Halloweedev/usagepal/pull/38)) by @Halloweedev
+- The card's "+" and retry buttons now respond to clicks reliably — a click landing on the button's icon no longer gets swallowed by the swipe layer by @Halloweedev
+
+### Changes
+- The refresh that fills in a newly added account now triggers on the add itself and touches only that one account, rather than inferring adds from state changes — removing the startup edge case behind the Codex "0 for everything" glitch and making the behaviour robust by design by @Halloweedev
+- Swiping between accounts now follows your finger and slides to the next card, with a quick flick recognised too, so paging is easier to land; the account dots moved beside the plan badge and the "·" between the provider and account name is gone by @Halloweedev
+- The Overview now shows a single card per provider with swipeable accounts, and the spend strip combines all accounts of a provider into one entry by @Halloweedev
+- Cursor adds Grok 4.6 pricing ([#36](https://github.com/Halloweedev/usagepal/pull/36)) by @Halloweedev
+- Cursor gains a read-only per-account seam so a snapshotted account can be probed without touching Cursor's real login or keychain ([#40](https://github.com/Halloweedev/usagepal/pull/40)) by @Halloweedev
+
+### Refactor
+- Renamed OpenUsage identifiers to UsagePal by @Halloweedev
+
+---
+
+## v0.7.69-beta.8
+
+Fixes an intermittent update bug where the app would quit but not relaunch after installing an update.
+
+### Bug Fixes
+- The app now reliably relaunches after installing an update — forcing a fresh launch avoids a race with LaunchServices that occasionally left the app closed after it quit by @Halloweedev
+
+---
+
+## v0.7.69-beta.7
+
+Track several OpenCode Go accounts, each with its own API key and its own usage card.
+
+### New Features
+- OpenCode Go now supports multiple accounts — add them by API key from the card's "+" or Settings, and each account reports its own Go usage instead of sharing one key by @Halloweedev
+
+---
+
+## v0.7.69-beta.6
+
+Multi-account cards now show each account's real local usage instead of $0 or another account's spend.
+
+### Bug Fixes
+- A registered account now shows its **real local spend** (Today / Yesterday / 30-day) when it's the one you're signed into in the CLI — Codex no longer reads an empty managed profile ($0), and Claude no longer shows the default login's spend for every account. Accounts you aren't signed into locally now show a clear "no local data" state instead of a misleading $0, since local usage logs can't be split per account by @Halloweedev
+
+---
+
+## v0.7.69-beta.5
+
+Hardens the newly-added-account refresh so it can never disturb a multi-account provider's other cards.
+
+### Changes
+- The refresh that fills in a newly added account now triggers on the add itself and touches only that one account, rather than inferring adds from state changes — removing the startup edge case behind the Codex "0 for everything" glitch and making the behaviour robust by design by @Halloweedev
+
+---
+
+## v0.7.69-beta.4
+
+Fixes multi-account providers (Codex) showing 0 for every stat after the beta.3 update.
+
+### Bug Fixes
+- A provider with multiple accounts (e.g. Codex) no longer shows 0 for all usage on launch — restored accounts are no longer mistaken for freshly added ones and needlessly re-probed, which was blanking their usage until a manual refresh by @Halloweedev
+
+---
+
+## v0.7.69-beta.3
+
+Polishes the multi-account cards from beta feedback: added accounts load right away, swiping is smoother, you can add an account from the card itself, and switching accounts no longer spams "usage reset" alerts.
+
+### New Features
+- Add another account for a provider straight from its card — a "+" next to the plan badge opens the add flow, instead of digging through Settings by @Halloweedev
+
+### Bug Fixes
+- A newly added account now loads its usage immediately, instead of showing an empty card until the next manual refresh by @Halloweedev
+- Switching between accounts of the same provider no longer fires repeated "Back to 0% used" notifications — each account tracks its own alert state by @Halloweedev
+
+### Changes
+- Swiping between accounts now follows your finger and slides to the next card, with a quick flick recognised too, so paging is easier to land; the account dots moved beside the plan badge and the "·" between the provider and account name is gone by @Halloweedev
+
+---
+
+## v0.7.69-beta.2
+
+Fixes adding a Codex account when UsagePal is launched from Finder.
+
+### Bug Fixes
+- Adding a Codex account now works from a normal Finder/Dock launch — UsagePal resolves your login-shell PATH so the `codex` CLI is found, and finalizes the sign-in automatically instead of relying on a confirm button that disappeared when the browser took focus ([#41](https://github.com/Halloweedev/usagepal/pull/41)) by @Halloweedev
+
+---
+
+## v0.7.69-beta.1
+
+Beta preview: multi-account support for Claude, Codex, and Cursor, with swipeable per-provider account cards and a menubar that follows the account you pick — bundled with the latest provider fixes for testing.
+
+### New Features
+- Multi-account support for Claude, Codex, and Cursor — register several accounts per provider and track each one's usage. Providers now render as swipeable cards (one dot per account) on the overview and detail views; the account you swipe to is remembered per provider and is the one shown in the menubar tray ([#37](https://github.com/Halloweedev/usagepal/pull/37), [#39](https://github.com/Halloweedev/usagepal/pull/39), [#41](https://github.com/Halloweedev/usagepal/pull/41)) by @Halloweedev
+
+### Bug Fixes
+- OpenRouter now reports the correct usage window, Z.ai surfaces its CREDIT_LIMIT, and GitHub Copilot counts organization-seat credits ([#36](https://github.com/Halloweedev/usagepal/pull/36)) by @Halloweedev
+- Codex fast-tier spend is priced per turn instead of read from config.toml, so the model breakdown matches actual usage ([#38](https://github.com/Halloweedev/usagepal/pull/38)) by @Halloweedev
+
+### Changes
+- Cursor adds Grok 4.6 pricing ([#36](https://github.com/Halloweedev/usagepal/pull/36)) by @Halloweedev
+- Cursor gains a read-only per-account seam so a snapshotted account can be probed without touching Cursor's real login or keychain ([#40](https://github.com/Halloweedev/usagepal/pull/40)) by @Halloweedev
+
+---
+
 ## v0.7.68
 
 OpenCode Go usage now comes straight from OpenCode's official account API, and menubar icons no longer flash empty.

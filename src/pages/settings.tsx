@@ -29,9 +29,10 @@ import {
   AddClaudeAccountDialog,
   AddCodexAccountDialog,
   AddCursorAccountDialog,
+  AddOpenCodeGoAccountDialog,
   type SavedAccount,
 } from "@/components/add-account-dialog";
-import { useAccounts } from "@/hooks/app/use-accounts";
+import { emitAccountsChanged, useAccounts } from "@/hooks/app/use-accounts";
 import { SettingsAdvancedSection } from "@/components/settings-advanced-section";
 import { SupporterSection } from "@/components/supporter-section";
 import { ProviderIconMask } from "@/components/provider-icon-mask";
@@ -295,7 +296,7 @@ function MultiMenubarStylePreview({
   );
 }
 
-const ACCOUNT_PROVIDERS = ["claude", "codex", "cursor"];
+const ACCOUNT_PROVIDERS = ["claude", "codex", "cursor", "opencode-go"];
 
 /** Per-provider account manager: lists registered accounts (label + Remove) and
  * opens the right add-account dialog. Metadata is persisted frontend-side; the
@@ -311,10 +312,22 @@ function AccountsManagerDialog({
   onClose: () => void;
   onChanged: () => void;
 }) {
-  const { accountsByProvider, reload } = useAccounts();
+  const { accountsByProvider, defaultLabels, renameDefaultAccount, reload } = useAccounts();
   const [addOpen, setAddOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [renamingDefault, setRenamingDefault] = useState(false);
+  const [defaultDraft, setDefaultDraft] = useState("");
   const accounts = accountsByProvider[providerId] ?? [];
+  const defaultName = defaultLabels[providerId]?.trim() || "Default";
+
+  const handleSaveDefaultName = () => {
+    // renameDefaultAccount broadcasts accounts-changed after persisting, which
+    // reloads every mounted useAccounts instance (the overview's included).
+    renameDefaultAccount(providerId, defaultDraft);
+    setRenamingDefault(false);
+    setDefaultDraft("");
+    onChanged();
+  };
 
   const handleSaved = async (savedProvider: string, account: SavedAccount) => {
     const current = await loadAccounts();
@@ -327,6 +340,7 @@ function AccountsManagerDialog({
     );
     setAddOpen(false);
     await reload();
+    emitAccountsChanged({ added: true, providerId: savedProvider, accountId: account.accountId });
     onChanged();
   };
 
@@ -337,6 +351,7 @@ function AccountsManagerDialog({
       const current = await loadAccounts();
       await saveAccounts(removeAccountMeta(current, providerId, accountId));
       await reload();
+      emitAccountsChanged();
       onChanged();
     } catch (e) {
       setError(String(e));
@@ -357,6 +372,67 @@ function AccountsManagerDialog({
         </p>
 
         <div className="space-y-1" data-testid="accounts-list">
+          {accounts.length > 0 && (
+            <div className="flex items-center gap-2 rounded-md bg-muted/50 px-2.5 py-1.5">
+              {renamingDefault ? (
+                <>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    autoFocus
+                    placeholder="Default"
+                    aria-label="Default account name"
+                    value={defaultDraft}
+                    onChange={(e) => setDefaultDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleSaveDefaultName();
+                      if (e.key === "Escape") {
+                        setRenamingDefault(false);
+                        setDefaultDraft("");
+                      }
+                    }}
+                    className="flex-1 min-w-0 h-7 rounded-md border border-input bg-background px-2.5 text-sm outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setRenamingDefault(false);
+                      setDefaultDraft("");
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button type="button" size="sm" onClick={handleSaveDefaultName}>
+                    Save
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <span
+                    className="flex-1 text-sm truncate"
+                    title="The account you were signed into before adding others"
+                  >
+                    {defaultName}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Rename ${defaultName}`}
+                    onClick={() => {
+                      setDefaultDraft(defaultLabels[providerId] ?? "");
+                      setRenamingDefault(true);
+                    }}
+                  >
+                    Rename
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
           {accounts.length === 0 ? (
             <p className="text-xs text-muted-foreground">No accounts added yet.</p>
           ) : (
@@ -406,8 +482,13 @@ function AccountsManagerDialog({
               onClose={() => setAddOpen(false)}
               onSaved={(p, a) => void handleSaved(p, a)}
             />
-          ) : (
+          ) : providerId === "cursor" ? (
             <AddCursorAccountDialog
+              onClose={() => setAddOpen(false)}
+              onSaved={(p, a) => void handleSaved(p, a)}
+            />
+          ) : (
+            <AddOpenCodeGoAccountDialog
               onClose={() => setAddOpen(false)}
               onSaved={(p, a) => void handleSaved(p, a)}
             />

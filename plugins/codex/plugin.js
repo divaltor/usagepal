@@ -100,6 +100,15 @@
     return !!(auth && auth.tokens && auth.tokens.access_token)
   }
 
+  // Registered (multi-account) probes run with USAGEPAL_MANAGED_ACCOUNT=1 and
+  // CODEX_HOME pointed at their own profile dir. The macOS keychain entry is
+  // machine-wide — it holds the local CLI login's credentials — so a managed
+  // probe must never fall back to it: a stale profile would silently render
+  // another account's usage instead of its own auth error.
+  function isManagedAccount(ctx) {
+    return readEnvString(ctx, "USAGEPAL_MANAGED_ACCOUNT") === "1"
+  }
+
   function isAuthFallbackError(e) {
     if (typeof e !== "string") return false
     return (
@@ -456,7 +465,34 @@
   var PERIOD_SESSION_MS = 5 * 60 * 60 * 1000    // 5 hours
   var PERIOD_WEEKLY_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
 
+  function readEnvString(ctx, name) {
+    try {
+      if (!ctx.host.env || typeof ctx.host.env.get !== "function") return null
+      const value = ctx.host.env.get(name)
+      if (typeof value !== "string") return null
+      const trimmed = value.trim()
+      return trimmed || null
+    } catch (e) {
+      return null
+    }
+  }
+
+  // This account isn't the one signed in to the local Codex CLI, so its spend
+  // logs live under another login we can't read — the host flags it here.
+  function localLogsUnavailable(ctx) {
+    return readEnvString(ctx, "USAGEPAL_LOCAL_LOGS_UNAVAILABLE") === "1"
+  }
+
+  // Where ccusage reads session logs: the real local home for the matched
+  // account (CODEX_CCUSAGE_HOME), else the auth home (default/unregistered case).
+  function readCcusageHome(ctx) {
+    return readEnvString(ctx, "CODEX_CCUSAGE_HOME") || readCodexHome(ctx)
+  }
+
   function queryTokenUsage(ctx) {
+    if (localLogsUnavailable(ctx)) {
+      return { status: "no_local_data", data: null }
+    }
     if (!ctx.host.ccusage || typeof ctx.host.ccusage.query !== "function") {
       return { status: "no_runner", data: null }
     }
@@ -469,7 +505,7 @@
     const d = since.getDate()
     const sinceStr = "" + y + (m < 10 ? "0" : "") + m + (d < 10 ? "0" : "") + d
     const queryOpts = { provider: "codex", since: sinceStr }
-    const codexHome = readCodexHome(ctx)
+    const codexHome = readCcusageHome(ctx)
     if (codexHome) {
       queryOpts.homePath = codexHome
     }
@@ -658,6 +694,15 @@
     return ["GPT-" + version].concat(suffixWords).join(" ")
   }
 
+  // `gpt-reserve` is the backend identifier for the user-facing Luna Reserve
+  // fallback allowance (separate pool once regular quota is exhausted).
+  function formatBucketLabel(shortName) {
+    if (typeof shortName !== "string" || !shortName) return "Model"
+    const key = shortName.trim().toLowerCase().replace(/_/g, "-")
+    if (key === "gpt-reserve") return "Luna Reserve"
+    return shortName
+  }
+
   function pushModelUsageLines(lines, ctx, daily, now) {
     const models = collectModelUsage(daily)
     const todayKey = dayKeyFromDate(now)
@@ -804,6 +849,23 @@
       note: "Estimated from local Codex logs for the selected account.",
       color: "#74AA9C",
     }))
+  }
+
+  var NO_LOCAL_DATA_COLOR = "#a3a3a3"
+  var NO_LOCAL_DATA_HINT = "No local Codex CLI usage for this account"
+
+  // Spend rows for an account that isn't the local CLI login: show a clear
+  // "no local data" state instead of a misleading $0 or another login's spend.
+  function pushNoLocalDataLines(lines, ctx) {
+    var labels = ["Today", "Yesterday", "Last 30 Days"]
+    for (var i = 0; i < labels.length; i++) {
+      lines.push(ctx.line.text({
+        label: labels[i],
+        value: "—",
+        color: NO_LOCAL_DATA_COLOR,
+        subtitle: i === 0 ? NO_LOCAL_DATA_HINT : null
+      }))
+    }
   }
 
   function pushDayUsageLine(lines, ctx, label, dayEntry) {
@@ -993,6 +1055,7 @@
           const name = typeof entry.limit_name === "string" ? entry.limit_name : ""
           let shortName = name.replace(/^GPT-[\d.]+-Codex-/, "")
           if (!shortName) shortName = name || "Model"
+          shortName = formatBucketLabel(shortName)
           const rl = entry.rate_limit
           if (rl.primary_window && typeof rl.primary_window.used_percent === "number") {
             lines.push(ctx.line.progress({
@@ -1131,6 +1194,8 @@
 
         pushUsageChartLine(lines, ctx, tokenUsage.daily)
         pushModelUsageLines(lines, ctx, tokenUsage.daily, now)
+      } else if (tokenUsageResult.status === "no_local_data") {
+        pushNoLocalDataLines(lines, ctx)
       }
 
       if (lines.length === 0) {
@@ -1163,7 +1228,7 @@
       }
     }
 
-    const keychainAuth = loadAuthFromKeychain(ctx)
+    const keychainAuth = isManagedAccount(ctx) ? null : loadAuthFromKeychain(ctx)
     if (keychainAuth) {
       try {
         return probeWithAuthState(ctx, keychainAuth)

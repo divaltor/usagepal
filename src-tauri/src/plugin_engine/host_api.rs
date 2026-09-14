@@ -15,9 +15,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
-const WHITELISTED_ENV_VARS: [&str; 20] = [
+const WHITELISTED_ENV_VARS: [&str; 25] = [
     "CODEX_HOME",
+    "CODEX_CCUSAGE_HOME",
+    "USAGEPAL_LOCAL_LOGS_UNAVAILABLE",
+    "USAGEPAL_MANAGED_ACCOUNT",
     "CLAUDE_CONFIG_DIR",
     "CLAUDE_CODE_OAUTH_TOKEN",
     "USER_TYPE",
@@ -37,6 +41,8 @@ const WHITELISTED_ENV_VARS: [&str; 20] = [
     "OPENROUTER_KEY",
     "CLINE_API_KEY",
     "OPENCODE_API_KEY",
+    "USAGEPAL_OPENCODE_GO_API_KEY",
+    "DEVIN_API_KEY",
 ];
 const MIN_BLOCKING_TIMEOUT: Duration = Duration::from_millis(1);
 /// Ceiling on a single ccusage load, clamped further by the probe deadline.
@@ -44,6 +50,11 @@ const MIN_BLOCKING_TIMEOUT: Duration = Duration::from_millis(1);
 /// its process group — ccusage is the longest host call in a probe, and a huge
 /// or network-mounted `~/.claude` must not pin a probe worker indefinitely.
 const CCUSAGE_TIMEOUT: Duration = Duration::from_secs(15);
+/// Ceiling on a single `ctx.host.sqlite.query` load, clamped further by the
+/// probe deadline. Same 15s as ccusage: a huge or network-mounted database
+/// (e.g. a multi-GB OpenCode history DB) must not pin a probe worker
+/// indefinitely.
+const SQLITE_TIMEOUT: Duration = Duration::from_secs(15);
 
 // Redaction patterns are compiled once and reused. They previously recompiled
 // on every call — `redact_body` alone built ~6 fixed regexes plus one per
@@ -76,9 +87,13 @@ static DEVIN_SESSION_RE: LazyLock<regex_lite::Regex> = LazyLock::new(|| {
 static ACCOUNT_RE: LazyLock<regex_lite::Regex> =
     LazyLock::new(|| regex_lite::Regex::new(r#"(account=)([^,\s]+)"#).expect("valid account regex"));
 
+// Both separators are covered: a plugin reading credential files on Windows
+// puts backslash paths into log messages the same way a POSIX one does.
 static PATH_RE: LazyLock<regex_lite::Regex> = LazyLock::new(|| {
-    regex_lite::Regex::new(r#"(/(?:Users|home|opt|private|var|tmp|Applications)/[^\s"')]+)"#)
-        .expect("valid path regex")
+    regex_lite::Regex::new(
+        r#"(/(?:Users|home|opt|private|var|tmp|Applications)/[^\s"')]+|[A-Za-z]:\\(?:Users|Windows|Program Files|ProgramData)\\[^\s"')]+)"#,
+    )
+    .expect("valid path regex")
 });
 
 /// JSON keys whose string values get redacted in response bodies. Order is
@@ -381,7 +396,7 @@ fn read_env_from_interactive_shell(program: &str, name: &str) -> Option<String> 
     parse_interactive_shell_env_output(&output, START_MARKER, END_MARKER)
 }
 
-fn read_env_from_interactive_shells(name: &str) -> Option<String> {
+pub(crate) fn read_env_from_interactive_shells(name: &str) -> Option<String> {
     let mut programs: Vec<String> = Vec::new();
 
     if let Some(shell) = shell_from_env() {
@@ -725,7 +740,7 @@ pub(crate) fn inject_host_api_with_deadline<'js>(
     inject_env(ctx, &host, plugin_id, env_overrides)?;
     inject_http(ctx, &host, plugin_id, deadline)?;
     inject_keychain(ctx, &host, plugin_id)?;
-    inject_sqlite(ctx, &host)?;
+    inject_sqlite(ctx, &host, plugin_id, deadline)?;
     inject_ls(ctx, &host, plugin_id)?;
     inject_ccusage(ctx, &host, plugin_id, deadline)?;
 
@@ -824,6 +839,18 @@ fn inject_fs<'js>(ctx: &Ctx<'js>, host: &Object<'js>) -> rquickjs::Result<()> {
                 }
                 names.sort();
                 Ok(names)
+            },
+        )?,
+    )?;
+
+    fs_obj.set(
+        "scanLines",
+        Function::new(
+            ctx.clone(),
+            move |ctx_inner: Ctx<'_>, path: String, needle: String| -> rquickjs::Result<Vec<String>> {
+                let expanded = expand_path(&path);
+                scan_lines_containing(&expanded, &needle, SCAN_LINES_MAX_MATCHES)
+                    .map_err(|e| Exception::throw_message(&ctx_inner, &e))
             },
         )?,
     )?;
@@ -1461,23 +1488,12 @@ fn inject_ls<'js>(ctx: &Ctx<'js>, host: &Object<'js>, plugin_id: &str) -> rquick
                     opts.markers
                 );
 
-                let ps_output = match std::process::Command::new("/bin/ps")
-                    .args(["-ax", "-o", "pid=,command="])
-                    .output()
-                {
-                    Ok(o) => o,
-                    Err(e) => {
-                        log::warn!("[plugin:{}] ps failed: {}", pid, e);
-                        return Ok("null".to_string());
-                    }
-                };
-
-                if !ps_output.status.success() {
-                    log::warn!("[plugin:{}] ps returned non-zero", pid);
+                let processes = ls_list_processes();
+                if processes.is_empty() {
+                    log::warn!("[plugin:{}] no processes returned by the OS", pid);
                     return Ok("null".to_string());
                 }
 
-                let ps_stdout = String::from_utf8_lossy(&ps_output.stdout);
                 let process_name_lower = opts.process_name.to_lowercase();
                 let markers_lower: Vec<String> = opts
                     .markers
@@ -1493,21 +1509,11 @@ fn inject_ls<'js>(ctx: &Ctx<'js>, host: &Object<'js>, plugin_id: &str) -> rquick
                 //   2. Path substring (/<marker>/) as fallback when no flags found
                 let mut candidates: Vec<(u8, i32, String)> = Vec::new();
 
-                for line in ps_stdout.lines() {
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() {
+                for (process_pid, command) in processes {
+                    let command = command.trim();
+                    if command.is_empty() {
                         continue;
                     }
-
-                    let mut parts = trimmed.splitn(2, char::is_whitespace);
-                    let pid_str = match parts.next() {
-                        Some(s) => s.trim(),
-                        None => continue,
-                    };
-                    let command = match parts.next() {
-                        Some(s) => s.trim(),
-                        None => continue,
-                    };
 
                     if !ls_command_matches_process(command, &process_name_lower) {
                         continue;
@@ -1517,9 +1523,7 @@ fn inject_ls<'js>(ctx: &Ctx<'js>, host: &Object<'js>, plugin_id: &str) -> rquick
                         continue;
                     };
 
-                    if let Ok(p) = pid_str.parse::<i32>() {
-                        candidates.push((marker_rank, p, command.to_string()));
-                    }
+                    candidates.push((marker_rank, process_pid, command.to_string()));
                 }
 
                 if candidates.is_empty() {
@@ -1527,12 +1531,16 @@ fn inject_ls<'js>(ctx: &Ctx<'js>, host: &Object<'js>, plugin_id: &str) -> rquick
                     return Ok("null".to_string());
                 }
 
-                let lsof_path = ["/usr/sbin/lsof", "/usr/bin/lsof"]
-                    .iter()
-                    .find(|p| std::path::Path::new(p).exists())
-                    .copied();
+                // Sorting by pid within a rank keeps the choice stable across
+                // probes: the OS hands back processes in no particular order,
+                // and an IDE typically runs several language-server children.
+                candidates.sort_by_key(|(marker_rank, process_pid, _)| (*marker_rank, *process_pid));
 
-                candidates.sort_by_key(|(marker_rank, _, _)| *marker_rank);
+                // A process that is actually listening always wins. One that
+                // only advertises --extension_server_port is held back as a
+                // fallback, since the port it names may belong to a sibling.
+                let mut fallback: Option<LsDiscoverResult> = None;
+
                 for (_, process_pid, command) in candidates {
                     let csrf = if opts.csrf_flag.trim().is_empty() {
                         String::new()
@@ -1560,34 +1568,7 @@ fn inject_ls<'js>(ctx: &Ctx<'js>, host: &Object<'js>, plugin_id: &str) -> rquick
                         }
                     }
 
-                    let ports = if let Some(lsof) = lsof_path {
-                        match std::process::Command::new(lsof)
-                            .args([
-                                "-nP",
-                                "-iTCP",
-                                "-sTCP:LISTEN",
-                                "-a",
-                                "-p",
-                                &process_pid.to_string(),
-                            ])
-                            .output()
-                        {
-                            Ok(o) if o.status.success() => {
-                                ls_parse_listening_ports(&String::from_utf8_lossy(&o.stdout))
-                            }
-                            Ok(_) => {
-                                log::warn!("[plugin:{}] lsof returned non-zero", pid);
-                                Vec::new()
-                            }
-                            Err(e) => {
-                                log::warn!("[plugin:{}] lsof failed: {}", pid, e);
-                                Vec::new()
-                            }
-                        }
-                    } else {
-                        log::warn!("[plugin:{}] lsof not found", pid);
-                        Vec::new()
-                    };
+                    let ports = ls_listening_ports(&pid, process_pid);
 
                     if ports.is_empty() && extension_port.is_none() {
                         log::warn!(
@@ -1598,13 +1579,7 @@ fn inject_ls<'js>(ctx: &Ctx<'js>, host: &Object<'js>, plugin_id: &str) -> rquick
                         continue;
                     }
 
-                    log::info!(
-                        "[plugin:{}] LS found: pid={}, ports={:?}, csrf=[REDACTED]",
-                        pid,
-                        process_pid,
-                        ports
-                    );
-
+                    let has_ports = !ports.is_empty();
                     let result = LsDiscoverResult {
                         pid: process_pid,
                         csrf,
@@ -1613,6 +1588,32 @@ fn inject_ls<'js>(ctx: &Ctx<'js>, host: &Object<'js>, plugin_id: &str) -> rquick
                         extension_port,
                     };
 
+                    if !has_ports {
+                        if fallback.is_none() {
+                            fallback = Some(result);
+                        }
+                        continue;
+                    }
+
+                    log::info!(
+                        "[plugin:{}] LS found: pid={}, ports={:?}, csrf=[REDACTED]",
+                        pid,
+                        process_pid,
+                        result.ports
+                    );
+
+                    return serde_json::to_string(&result).map_err(|e| {
+                        Exception::throw_message(&ctx_inner, &format!("serialize failed: {}", e))
+                    });
+                }
+
+                if let Some(result) = fallback {
+                    log::info!(
+                        "[plugin:{}] LS found: pid={}, no listening sockets, using extension port {:?}",
+                        pid,
+                        result.pid,
+                        result.extension_port
+                    );
                     return serde_json::to_string(&result).map_err(|e| {
                         Exception::throw_message(&ctx_inner, &format!("serialize failed: {}", e))
                     });
@@ -1660,6 +1661,132 @@ fn ls_extract_flag(command: &str, flag: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Every running process as `(pid, command line)`, where the command line is
+/// argv joined by spaces — the same shape `ps -o command=` produced, so the
+/// matching helpers below are unchanged. Reading the process table through
+/// sysinfo rather than `/bin/ps` is what makes discovery work on Windows.
+fn ls_list_processes() -> Vec<(i32, String)> {
+    // The argument vector has to be requested explicitly — a plain
+    // refresh_processes leaves it empty, which would strip the very flags
+    // discovery reads (--csrf_token, --extension_server_port).
+    let refresh_kind = ProcessRefreshKind::nothing()
+        .with_cmd(UpdateKind::Always)
+        .with_exe(UpdateKind::Always);
+
+    let mut system = System::new();
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind);
+
+    system
+        .processes()
+        .iter()
+        .filter_map(|(process_pid, process)| {
+            let process_pid = i32::try_from(process_pid.as_u32()).ok()?;
+            let mut parts: Vec<String> = process
+                .cmd()
+                .iter()
+                .map(|arg| arg.to_string_lossy().to_string())
+                .collect();
+            // A process with no argv still has an executable path to match on.
+            if parts.is_empty() {
+                parts.push(process.exe()?.to_string_lossy().to_string());
+            }
+            Some((process_pid, parts.join(" ")))
+        })
+        .collect()
+}
+
+/// TCP ports the process is listening on.
+///
+/// netstat2 covers macOS, Linux and Windows from one code path. It reads the
+/// kernel's socket tables directly, which can come back empty where the OS
+/// withholds socket ownership, so on Unix an `lsof` sweep still backs it up.
+fn ls_listening_ports(plugin_id: &str, process_pid: i32) -> Vec<i32> {
+    let flags = netstat2::AddressFamilyFlags::IPV4 | netstat2::AddressFamilyFlags::IPV6;
+    let mut ports = std::collections::BTreeSet::new();
+    // Whether the socket table named an owner for any listener at all. Without
+    // this, a process that simply isn't listening is indistinguishable from an
+    // OS that withholds ownership, and every sibling process would pay for an
+    // lsof sweep.
+    let mut saw_any_owner = false;
+
+    match netstat2::get_sockets_info(flags, netstat2::ProtocolFlags::TCP) {
+        Ok(sockets) => {
+            for socket in sockets {
+                let netstat2::ProtocolSocketInfo::Tcp(ref tcp) = socket.protocol_socket_info else {
+                    continue;
+                };
+                if tcp.state != netstat2::TcpState::Listen || socket.associated_pids.is_empty() {
+                    continue;
+                }
+                saw_any_owner = true;
+                if socket
+                    .associated_pids
+                    .iter()
+                    .any(|owner| i32::try_from(*owner).is_ok_and(|owner| owner == process_pid))
+                {
+                    ports.insert(i32::from(tcp.local_port));
+                }
+            }
+        }
+        Err(e) => log::warn!("[plugin:{}] socket table read failed: {}", plugin_id, e),
+    }
+
+    if ports.is_empty() && !saw_any_owner {
+        for port in ls_listening_ports_via_lsof(plugin_id, process_pid) {
+            ports.insert(port);
+        }
+    }
+
+    ports.into_iter().collect()
+}
+
+#[cfg(unix)]
+fn ls_listening_ports_via_lsof(plugin_id: &str, process_pid: i32) -> Vec<i32> {
+    let Some(lsof) = ["/usr/sbin/lsof", "/usr/bin/lsof"]
+        .iter()
+        .find(|path| Path::new(path).exists())
+        .copied()
+    else {
+        log::warn!("[plugin:{}] no listening sockets found and lsof is not installed", plugin_id);
+        return Vec::new();
+    };
+
+    log::warn!(
+        "[plugin:{}] socket table reported no listening ports for pid {}; falling back to lsof",
+        plugin_id,
+        process_pid
+    );
+
+    match std::process::Command::new(lsof)
+        .args([
+            "-nP",
+            "-iTCP",
+            "-sTCP:LISTEN",
+            "-a",
+            "-p",
+            &process_pid.to_string(),
+        ])
+        .output()
+    {
+        Ok(o) if o.status.success() => {
+            ls_parse_listening_ports(&String::from_utf8_lossy(&o.stdout))
+        }
+        Ok(_) => {
+            log::warn!("[plugin:{}] lsof returned non-zero", plugin_id);
+            Vec::new()
+        }
+        Err(e) => {
+            log::warn!("[plugin:{}] lsof failed: {}", plugin_id, e);
+            Vec::new()
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn ls_listening_ports_via_lsof(_plugin_id: &str, _process_pid: i32) -> Vec<i32> {
+    Vec::new()
 }
 
 fn ls_marker_rank(command: &str, markers_lower: &[String]) -> Option<u8> {
@@ -1728,6 +1855,8 @@ fn ls_command_matches_process(command: &str, process_name_lower: &str) -> bool {
 }
 
 /// Parse listening port numbers from `lsof -nP -iTCP -sTCP:LISTEN` output.
+/// Parses `lsof` output. Only reachable through the Unix fallback above.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn ls_parse_listening_ports(output: &str) -> Vec<i32> {
     let mut ports = std::collections::BTreeSet::new();
     for line in output.lines() {
@@ -1841,6 +1970,13 @@ fn ccusage_home_override<'a>(
     }
 }
 
+fn set_provider_cancel(provider: CcusageProvider, cancelled: bool) {
+    match provider {
+        CcusageProvider::Claude => ccusage_vendor::set_claude_cancel(cancelled),
+        CcusageProvider::Codex => ccusage_vendor::set_codex_cancel(cancelled),
+    }
+}
+
 fn inject_ccusage<'js>(
     ctx: &Ctx<'js>,
     host: &Object<'js>,
@@ -1921,12 +2057,18 @@ fn run_ccusage_query(opts_json: &str, plugin_id: &str, deadline: ProbeDeadline) 
     // or Codex cost. `None` before startup wiring, which is embedded-only.
     let pricing_overlay = pricing_cache::global().and_then(|cache| cache.overlay());
 
+    // Clear any stale cancel flag from a previous timed-out load that has since
+    // finished and cleared it in the worker. The worker itself clears the flag
+    // on exit, but if it panicked we clear here to avoid poisoning the next query.
+    set_provider_cancel(provider, false);
+
     // The load runs on its own thread so the probe worker can stop waiting on
     // it. An in-process loader cannot be killed the way the old subprocess's
-    // process group could, so a load that blows the deadline is abandoned, not
-    // cancelled: it keeps running, and drops `active_query` when it finishes.
-    // The vendored home override is a thread-local set inside `query_daily`, so
-    // it lands on this worker thread — not the caller's.
+    // process group could, so a load that blows the deadline is now *cancelled*
+    // via a flag that the vendored loader polls every ~1k lines. The abandoned
+    // worker will abort soon, free its allocations, and drop `active_query`
+    // before clearing the flag. The vendored home override is a thread-local set
+    // inside `query_daily`, so it lands on this worker thread — not the caller's.
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _active_query = active_query;
@@ -1938,6 +2080,10 @@ fn run_ccusage_query(opts_json: &str, plugin_id: &str, deadline: ProbeDeadline) 
             pricing_overlay.as_deref(),
         );
         let _ = tx.send(result);
+        // Clear the cancel flag for this provider when the worker exits,
+        // whether via success, error, or cancellation. This allows the next
+        // query to start without inheriting a stale cancel.
+        set_provider_cancel(provider, false);
     });
 
     match rx.recv_timeout(timeout) {
@@ -1952,10 +2098,11 @@ fn run_ccusage_query(opts_json: &str, plugin_id: &str, deadline: ProbeDeadline) 
         }
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             log::warn!(
-                "[plugin:{}] ccusage query timed out after {:?}; abandoning the load",
+                "[plugin:{}] ccusage query timed out after {:?}; cancelling the load",
                 plugin_id,
                 timeout
             );
+            set_provider_cancel(provider, true);
             runner_failed()
         }
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -2286,8 +2433,14 @@ fn inject_keychain<'js>(
     Ok(())
 }
 
-fn inject_sqlite<'js>(ctx: &Ctx<'js>, host: &Object<'js>) -> rquickjs::Result<()> {
+fn inject_sqlite<'js>(
+    ctx: &Ctx<'js>,
+    host: &Object<'js>,
+    plugin_id: &str,
+    deadline: ProbeDeadline,
+) -> rquickjs::Result<()> {
     let sqlite_obj = Object::new(ctx.clone())?;
+    let pid = plugin_id.to_string();
 
     sqlite_obj.set(
         "query",
@@ -2301,48 +2454,10 @@ fn inject_sqlite<'js>(ctx: &Ctx<'js>, host: &Object<'js>) -> rquickjs::Result<()
                     ));
                 }
                 let expanded = expand_path(&db_path);
-
-                // Prefer a normal read-only open so WAL contents are visible (common for app state DBs).
-                // Fall back to immutable=1 to bypass WAL/SHM lock issues after macOS sleep.
-                let primary = std::process::Command::new("sqlite3")
-                    .args(["-readonly", "-json", &expanded, &sql])
-                    .output()
-                    .map_err(|e| {
-                        Exception::throw_message(&ctx_inner, &format!("sqlite3 exec failed: {}", e))
-                    })?;
-
-                if primary.status.success() {
-                    return Ok(String::from_utf8_lossy(&primary.stdout).to_string());
+                match run_sqlite_query_with_deadline(&pid, &expanded, &sql, deadline) {
+                    Ok(stdout) => Ok(stdout),
+                    Err(message) => Err(Exception::throw_message(&ctx_inner, &message)),
                 }
-
-                // Percent-encode special chars for valid URI (% must be first!)
-                let encoded = expanded
-                    .replace('%', "%25")
-                    .replace(' ', "%20")
-                    .replace('#', "%23")
-                    .replace('?', "%3F");
-                let uri_path = format!("file:{}?immutable=1", encoded);
-                let fallback = std::process::Command::new("sqlite3")
-                    .args(["-readonly", "-json", &uri_path, &sql])
-                    .output()
-                    .map_err(|e| {
-                        Exception::throw_message(&ctx_inner, &format!("sqlite3 exec failed: {}", e))
-                    })?;
-
-                if !fallback.status.success() {
-                    let stderr_primary = String::from_utf8_lossy(&primary.stderr);
-                    let stderr_fallback = String::from_utf8_lossy(&fallback.stderr);
-                    return Err(Exception::throw_message(
-                        &ctx_inner,
-                        &format!(
-                            "sqlite3 error: {} (fallback: {})",
-                            stderr_primary.trim(),
-                            stderr_fallback.trim()
-                        ),
-                    ));
-                }
-
-                Ok(String::from_utf8_lossy(&fallback.stdout).to_string())
             },
         )?,
     )?;
@@ -2383,6 +2498,88 @@ fn inject_sqlite<'js>(ctx: &Ctx<'js>, host: &Object<'js>) -> rquickjs::Result<()
     Ok(())
 }
 
+/// Backs `ctx.host.sqlite.query(dbPath, sql)`.
+///
+/// Bounds the load the same way `run_ccusage_query` does: the timeout is the
+/// probe deadline clamped to `SQLITE_TIMEOUT`, and an already-spent budget
+/// refuses the query outright. The `sqlite3` subprocess runs on its own thread
+/// so the probe worker can stop waiting on it; a query that blows the deadline
+/// is abandoned, not cancelled — the subprocess keeps running until it exits.
+fn run_sqlite_query_with_deadline(
+    plugin_id: &str,
+    expanded: &str,
+    sql: &str,
+    deadline: ProbeDeadline,
+) -> Result<String, String> {
+    let Some(timeout) = deadline.clamp_duration(SQLITE_TIMEOUT) else {
+        log_probe_deadline_skip(plugin_id, "sqlite");
+        return Err("probe timed out".to_string());
+    };
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let expanded_owned = expanded.to_string();
+    let sql_owned = sql.to_string();
+    std::thread::spawn(move || {
+        let result = run_sqlite_query(&expanded_owned, &sql_owned);
+        let _ = tx.send(result);
+    });
+
+    match rx.recv_timeout(timeout) {
+        Ok(result) => result,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            log::warn!(
+                "[plugin:{}] sqlite query timed out after {:?}; abandoning the load",
+                plugin_id,
+                timeout
+            );
+            Err("probe timed out".to_string())
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            log::warn!("[plugin:{}] sqlite query worker panicked", plugin_id);
+            Err("sqlite3 query failed".to_string())
+        }
+    }
+}
+
+/// Runs `sqlite3 -readonly -json` against `expanded`, preferring a normal
+/// read-only open so WAL contents are visible (common for app state DBs) and
+/// falling back to `immutable=1` to bypass WAL/SHM lock issues after macOS
+/// sleep. Returns the JSON stdout or a human-readable error.
+fn run_sqlite_query(expanded: &str, sql: &str) -> Result<String, String> {
+    let primary = std::process::Command::new("sqlite3")
+        .args(["-readonly", "-json", expanded, sql])
+        .output()
+        .map_err(|e| format!("sqlite3 exec failed: {}", e))?;
+
+    if primary.status.success() {
+        return Ok(String::from_utf8_lossy(&primary.stdout).to_string());
+    }
+
+    // Percent-encode special chars for valid URI (% must be first!)
+    let encoded = expanded
+        .replace('%', "%25")
+        .replace(' ', "%20")
+        .replace('#', "%23")
+        .replace('?', "%3F");
+    let uri_path = format!("file:{}?immutable=1", encoded);
+    let fallback = std::process::Command::new("sqlite3")
+        .args(["-readonly", "-json", &uri_path, sql])
+        .output()
+        .map_err(|e| format!("sqlite3 exec failed: {}", e))?;
+
+    if !fallback.status.success() {
+        let stderr_primary = String::from_utf8_lossy(&primary.stderr);
+        let stderr_fallback = String::from_utf8_lossy(&fallback.stderr);
+        return Err(format!(
+            "sqlite3 error: {} (fallback: {})",
+            stderr_primary.trim(),
+            stderr_fallback.trim()
+        ));
+    }
+
+    Ok(String::from_utf8_lossy(&fallback.stdout).to_string())
+}
+
 fn iso_now() -> String {
     time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
@@ -2390,6 +2587,31 @@ fn iso_now() -> String {
             log::error!("nowIso format failed: {}", err);
             "1970-01-01T00:00:00Z".to_string()
         })
+}
+
+const SCAN_LINES_MAX_MATCHES: usize = 20_000;
+
+fn scan_lines_containing(
+    path: &str,
+    needle: &str,
+    max_matches: usize,
+) -> Result<Vec<String>, String> {
+    if needle.is_empty() {
+        return Err("scanLines needle must not be empty".to_string());
+    }
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let reader = std::io::BufReader::new(file);
+    let mut out = Vec::new();
+    for line in std::io::BufRead::lines(reader) {
+        let line = line.map_err(|e| e.to_string())?;
+        if line.contains(needle) {
+            out.push(line);
+            if out.len() >= max_matches {
+                break;
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn expand_path(path: &str) -> String {
@@ -2771,6 +2993,38 @@ mod tests {
     }
 
     #[test]
+    fn ls_list_processes_reports_this_process_with_its_arguments() {
+        let processes = ls_list_processes();
+        assert!(!processes.is_empty(), "the OS must report running processes");
+
+        let own_pid = i32::try_from(std::process::id()).expect("pid fits in i32");
+        let (_, command) = processes
+            .iter()
+            .find(|(pid, _)| *pid == own_pid)
+            .expect("the running test process must appear in the process list");
+
+        // The whole argument vector has to survive, not just argv0: discovery
+        // reads --csrf_token and --extension_server_port out of it, and sysinfo
+        // omits arguments unless they are requested explicitly.
+        for arg in std::env::args() {
+            assert!(
+                command.contains(&arg),
+                "process command {:?} is missing argument {:?}",
+                command,
+                arg
+            );
+        }
+    }
+
+    #[test]
+    fn ls_listening_ports_is_empty_for_a_process_with_no_sockets() {
+        // The test binary listens on nothing, so this exercises the real socket
+        // table lookup and its "not listening" answer on every platform.
+        let own_pid = i32::try_from(std::process::id()).expect("pid fits in i32");
+        assert!(ls_listening_ports("test", own_pid).is_empty());
+    }
+
+    #[test]
     fn env_api_respects_allowlist_in_host_and_js() {
         let claude_env_vars = [
             "CLAUDE_CONFIG_DIR",
@@ -2958,6 +3212,23 @@ mod tests {
         let expected = home.join(".claude-custom").to_string_lossy().to_string();
 
         assert_eq!(expand_path("~/.claude-custom"), expected);
+    }
+
+    #[test]
+    fn scan_lines_containing_returns_matching_lines_only() {
+        let dir = std::env::temp_dir().join(format!("usagepal-scan-lines-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("updates.jsonl");
+        std::fs::write(
+            &path,
+            "noise\n{\"sessionUpdate\":\"turn_completed\"}\nstill noise\n{\"sessionUpdate\":\"turn_completed\",\"n\":2}\n",
+        )
+        .expect("write");
+        let matches = scan_lines_containing(path.to_str().expect("utf8"), "turn_completed", 20)
+            .expect("scan");
+        assert_eq!(matches.len(), 2);
+        assert!(matches[0].contains("turn_completed"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3316,6 +3587,22 @@ mod tests {
     }
 
     #[test]
+    fn redact_log_message_redacts_windows_paths() {
+        let msg = "agy token file read failed: C:\\Users\\rebers\\.gemini\\antigravity-cli\\antigravity-oauth-token not found";
+        let redacted = redact_log_message(msg);
+        assert!(
+            !redacted.contains("rebers"),
+            "Windows user path should be redacted, got: {}",
+            redacted
+        );
+        assert!(
+            redacted.contains("[PATH]"),
+            "Windows path should be replaced with the path placeholder, got: {}",
+            redacted
+        );
+    }
+
+    #[test]
     fn redact_log_message_redacts_account_and_paths() {
         let msg = "keychain read: service=Claude Code-credentials, account=rebers path=/opt/homebrew/bin/bunx home=/Users/rebers/.claude";
         let redacted = redact_log_message(msg);
@@ -3569,6 +3856,74 @@ mod tests {
             clamped >= Duration::from_millis(1),
             "host timeout should stay non-zero for blocking clients"
         );
+    }
+
+    /// Creates a throwaway SQLite database with one row and returns its path.
+    fn temp_sqlite_db() -> String {
+        // The counter keeps parallel tests from colliding on the same
+        // nanosecond timestamp and sharing (or racing on) one temp dir.
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "usagepal-sqlite-test-{}-{}-{}",
+            std::process::id(),
+            unique,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp sqlite dir");
+        let db = dir.join("test.db");
+        let create = std::process::Command::new("sqlite3")
+            .args([
+                db.to_str().unwrap(),
+                "CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('x');",
+            ])
+            .output()
+            .expect("sqlite3 must be on PATH to run this test");
+        assert!(
+            create.status.success(),
+            "failed to create temp sqlite db: {}",
+            String::from_utf8_lossy(&create.stderr)
+        );
+        db.to_string_lossy().to_string()
+    }
+
+    /// The sqlite load is bounded by the probe's budget, not just the 15s
+    /// ceiling: an already-spent budget must refuse the query outright rather
+    /// than start an unbounded, uninterruptible scan on a probe worker.
+    #[test]
+    fn sqlite_query_refuses_to_start_once_the_probe_deadline_is_spent() {
+        let db = temp_sqlite_db();
+        let result = run_sqlite_query_with_deadline(
+            "test",
+            &db,
+            "SELECT * FROM t;",
+            ProbeDeadline::at(Instant::now()),
+        );
+
+        assert_eq!(result, Err("probe timed out".to_string()));
+        std::fs::remove_dir_all(std::path::Path::new(&db).parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn sqlite_query_returns_json_rows_from_a_real_database() {
+        let db = temp_sqlite_db();
+        let result = run_sqlite_query_with_deadline(
+            "test",
+            &db,
+            "SELECT v FROM t;",
+            ProbeDeadline::none(),
+        );
+
+        let stdout = result.expect("query against a real db should succeed");
+        assert!(
+            stdout.contains("\"x\""),
+            "expected the inserted row in JSON output, got: {}",
+            stdout
+        );
+        std::fs::remove_dir_all(std::path::Path::new(&db).parent().unwrap()).ok();
     }
 
     #[test]

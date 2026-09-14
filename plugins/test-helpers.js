@@ -8,7 +8,9 @@ export const makeCtx = () => {
     nowIso: "2026-02-02T00:00:00.000Z",
     app: {
       version: "0.0.0",
-      platform: "darwin",
+      // Matches the host, which reports Rust's std::env::consts::OS —
+      // "macos" / "linux" / "windows", never Node's "darwin".
+      platform: "macos",
       appDataDir: "/tmp/usagepal-test",
       pluginDataDir: "/tmp/usagepal-test/plugin",
     },
@@ -36,6 +38,16 @@ export const makeCtx = () => {
             if (child) out.add(child)
           }
           return Array.from(out).sort()
+        },
+        scanLines: (path, needle) => {
+          const text = files.get(path)
+          if (typeof text !== "string" || !needle) return []
+          const out = []
+          const parts = text.split(/\r?\n/)
+          for (let i = 0; i < parts.length; i += 1) {
+            if (parts[i].indexOf(needle) !== -1) out.push(parts[i])
+          }
+          return out
         },
       },
       env: {

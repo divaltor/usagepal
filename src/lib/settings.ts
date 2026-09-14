@@ -285,6 +285,76 @@ export function removeAccountMeta(
   return copy;
 }
 
+// The account shown for a provider across the card UI and the menubar tray:
+// providerId -> accountId. Persisted so the choice survives restart and stays
+// consistent between surfaces (the card opens to it, the tray follows it).
+export type SelectedAccounts = Record<string, string>;
+
+const SELECTED_ACCOUNTS_KEY = "selectedAccounts";
+
+export async function loadSelectedAccounts(): Promise<SelectedAccounts> {
+  const stored = await store.get<SelectedAccounts>(SELECTED_ACCOUNTS_KEY);
+  return stored && typeof stored === "object" ? stored : {};
+}
+
+export async function saveSelectedAccounts(selected: SelectedAccounts): Promise<void> {
+  await store.set(SELECTED_ACCOUNTS_KEY, selected);
+  await store.save();
+}
+
+/**
+ * The accountId a provider should display. A valid persisted id selects a
+ * managed account. A missing or stale id selects the implicit Default account,
+ * represented by `null`. Shared by the card UI and tray.
+ */
+export function resolveSelectedAccountId(
+  providerId: string,
+  accountsByProvider: AccountsByProvider,
+  selectedByProvider: SelectedAccounts
+): string | null {
+  const accounts = accountsByProvider[providerId];
+  const selected = selectedByProvider[providerId];
+  if (selected && accounts?.some((a) => a.accountId === selected)) return selected;
+  return null;
+}
+
+// Display name for a provider's implicit Default account (the pre-existing local
+// login, shown as a card page once managed accounts exist). Purely cosmetic —
+// the Default account has no entry in the accounts registry, so it lives under
+// its own key instead of inside `accounts` (which the Rust probe roster reads).
+export type DefaultAccountLabels = Record<string, string>;
+
+const DEFAULT_ACCOUNT_LABELS_KEY = "defaultAccountLabels";
+
+export async function loadDefaultAccountLabels(): Promise<DefaultAccountLabels> {
+  const stored = await store.get<DefaultAccountLabels>(DEFAULT_ACCOUNT_LABELS_KEY);
+  if (!stored || typeof stored !== "object") return {};
+  return Object.fromEntries(
+    Object.entries(stored).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string"
+    )
+  );
+}
+
+export async function saveDefaultAccountLabels(labels: DefaultAccountLabels): Promise<void> {
+  await store.set(DEFAULT_ACCOUNT_LABELS_KEY, labels);
+  await store.save();
+}
+
+/** Sets (or clears, when blank) the custom display name for a provider's
+ * Default account. Pure — callers persist via saveDefaultAccountLabels. */
+export function setDefaultAccountLabel(
+  labels: DefaultAccountLabels,
+  providerId: string,
+  label: string
+): DefaultAccountLabels {
+  const next = { ...labels };
+  const trimmed = label.trim();
+  if (trimmed) next[providerId] = trimmed;
+  else delete next[providerId];
+  return next;
+}
+
 /** Apply an onboarding provider selection: `keep` ids leave the disabled list,
  * `drop` ids join it. Pure — callers persist via savePluginSettings. */
 export function mergeProviderSelection(

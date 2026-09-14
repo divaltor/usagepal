@@ -1,7 +1,7 @@
 {
   "name": "usagepal",
   "private": true,
-  "version": "0.7.68",
+  "version": "0.7.75",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -46,7 +46,7 @@
   "devDependencies": {
     "@tauri-apps/cli": "^2.10.0",
     "@testing-library/dom": "^10.4.0",
-    "@testing-library/jest-dom": "^6.8.0",
+    "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.1",
     "@types/node": "^26.1.1",
