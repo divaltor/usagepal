@@ -54,3 +54,6 @@ src-tauri/resources/bundled_plugins/*
 .minisign-keys
 *.sec
 *.pub
+
+# Amp orb runtime state (portals, service logs)
+.amp/
